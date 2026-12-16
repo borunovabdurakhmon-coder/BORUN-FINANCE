@@ -1,0 +1,9 @@
+{
+  "appId": "com.borun.finance",
+  "appName": "BORUN FINANCE",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}
