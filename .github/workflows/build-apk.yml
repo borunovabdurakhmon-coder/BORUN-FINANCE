@@ -45,6 +45,146 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Add native Android home-screen widget
+        run: |
+          mkdir -p android/app/src/main/java/com/borun/finance
+          mkdir -p android/app/src/main/res/layout
+          mkdir -p android/app/src/main/res/xml
+          cat > android/app/src/main/java/com/borun/finance/MainActivity.java <<'EOF'
+          package com.borun.finance;
+
+          import android.os.Bundle;
+          import android.webkit.JavascriptInterface;
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.appwidget.AppWidgetManager;
+          import android.content.ComponentName;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (getBridge() != null && getBridge().getWebView() != null) {
+                      getBridge().getWebView().addJavascriptInterface(new WidgetBridge(this), "BORUNWidget");
+                  }
+              }
+
+              public static class WidgetBridge {
+                  private final Context context;
+                  WidgetBridge(Context context) { this.context = context.getApplicationContext(); }
+
+                  @JavascriptInterface
+                  public void updateBalance(String balance, String currency) {
+                      SharedPreferences prefs = context.getSharedPreferences("borun_widget", Context.MODE_PRIVATE);
+                      prefs.edit().putString("balance", balance).putString("currency", currency).apply();
+                      AppWidgetManager manager = AppWidgetManager.getInstance(context);
+                      ComponentName component = new ComponentName(context, FinanceWidgetProvider.class);
+                      int[] ids = manager.getAppWidgetIds(component);
+                      for (int id : ids) FinanceWidgetProvider.updateWidget(context, manager, id);
+                  }
+              }
+          }
+          EOF
+          cat > android/app/src/main/java/com/borun/finance/FinanceWidgetProvider.java <<'EOF'
+          package com.borun.finance;
+
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.ComponentName;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.widget.RemoteViews;
+
+          public class FinanceWidgetProvider extends AppWidgetProvider {
+              @Override
+              public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+                  for (int id : ids) updateWidget(context, manager, id);
+              }
+
+              static void updateWidget(Context context, AppWidgetManager manager, int id) {
+                  SharedPreferences prefs = context.getSharedPreferences("borun_widget", Context.MODE_PRIVATE);
+                  String balance = prefs.getString("balance", "Откройте приложение");
+                  String currency = prefs.getString("currency", "₽");
+                  RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.finance_widget);
+                  views.setTextViewText(R.id.widget_balance, balance.equals("Откройте приложение") ? balance : balance + " " + currency);
+                  Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+                  if (launch != null) {
+                      PendingIntent pending = PendingIntent.getActivity(context, 0, launch,
+                          PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                      views.setOnClickPendingIntent(R.id.widget_root, pending);
+                  }
+                  manager.updateAppWidget(id, views);
+              }
+          }
+          EOF
+          cat > android/app/src/main/res/layout/finance_widget.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@+id/widget_root"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:gravity="center_vertical"
+              android:padding="16dp"
+              android:background="#101B2D">
+              <TextView
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="BORUN FINANCE"
+                  android:textColor="#AFC5F5"
+                  android:textSize="12sp"
+                  android:textStyle="bold" />
+              <TextView
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="8dp"
+                  android:text="Баланс"
+                  android:textColor="#FFFFFF"
+                  android:textSize="13sp" />
+              <TextView
+                  android:id="@+id/widget_balance"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="3dp"
+                  android:text="Откройте приложение"
+                  android:textColor="#55D6A0"
+                  android:textSize="21sp"
+                  android:textStyle="bold"
+                  android:maxLines="1"
+                  android:ellipsize="end" />
+          </LinearLayout>
+          EOF
+          cat > android/app/src/main/res/xml/finance_widget_info.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="180dp"
+              android:minHeight="100dp"
+              android:targetCellWidth="3"
+              android:targetCellHeight="2"
+              android:updatePeriodMillis="0"
+              android:resizeMode="horizontal|vertical"
+              android:widgetCategory="home_screen"
+              android:description="@string/app_name" />
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android/app/src/main/AndroidManifest.xml")
+          s=p.read_text()
+          receiver='''        <receiver android:name=".FinanceWidgetProvider" android:exported="false">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/finance_widget_info" />
+                  </receiver>
+          '''
+          if ".FinanceWidgetProvider" not in s:
+              s=s.replace("</application>", receiver+"    </application>")
+              p.write_text(s)
+          PY
+
       - name: Build debug APK
         run: |
           cd android
